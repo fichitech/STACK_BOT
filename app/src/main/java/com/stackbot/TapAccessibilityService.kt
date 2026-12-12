@@ -96,12 +96,24 @@ class TapAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun tap(x: Float, y: Float): Boolean {
+    fun tap(x: Float, y: Float, onResult: ((Boolean) -> Unit)? = null): Boolean {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
             .addStroke(GestureDescription.StrokeDescription(path, 0, 45))
             .build()
-        return dispatchGesture(gesture, null, null)
+        return dispatchGesture(
+            gesture,
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    onResult?.invoke(true)
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    onResult?.invoke(false)
+                }
+            },
+            null
+        )
     }
 
     override fun onDestroy() {
@@ -119,7 +131,12 @@ class TapAccessibilityService : AccessibilityService() {
     companion object {
         @Volatile private var instance: TapAccessibilityService? = null
 
-        fun tapAt(x: Float, y: Float): Boolean = instance?.tap(x, y) ?: false
+        fun tapAt(
+            x: Float,
+            y: Float,
+            onResult: ((Boolean) -> Unit)? = null
+        ): Boolean = instance?.tap(x, y, onResult) ?: false
+
         fun isConnected(): Boolean = instance != null
     }
 }
