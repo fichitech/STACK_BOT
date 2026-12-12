@@ -18,11 +18,11 @@ object PlatformVision {
         val width: Float get() = right - left
     }
 
-    private const val MIN_SPEED_PX_S = 65f
+    private const val MIN_SPEED_PX_S = 18f
     private const val TAP_LEAD_MS = 42L
-    private const val TAP_COOLDOWN_MS = 650L
-    private const val MAX_PREDICTION_MS = 1800L
-    private const val PLATFORM_CHANGE_TIMEOUT_MS = 2200L
+    private const val TAP_COOLDOWN_MS = 400L
+    private const val MAX_PREDICTION_MS = 6000L
+    private const val PLATFORM_CHANGE_TIMEOUT_MS = 1800L
 
     @Volatile private var enabled = false
     private var previousCenter = Float.NaN
@@ -110,7 +110,7 @@ object PlatformVision {
         // The upper bar moves; the nearest bar below it is the fixed target.
         val moving = bars.first()
         val target = bars
-            .filter { it.y - moving.y in 18..150 }
+            .filter { it.y - moving.y in 10..300 }
             .minByOrNull { it.y }
 
         if (target == null) {
@@ -186,11 +186,13 @@ object PlatformVision {
         val halfWidth = moving.width / 2f
         val minX = halfWidth
         val maxX = bitmap.width - halfWidth
-        val targetX = target.center
-        if (maxX <= minX || targetX !in minX..maxX) {
+        if (maxX <= minX) {
             cancelPendingLocked()
             return
         }
+        // If the target center is beyond the moving platform's reachable center
+        // range, aim at the nearest reachable point instead of disabling tapping.
+        val targetX = target.center.coerceIn(minX, maxX)
 
         val crossingMs = MotionPredictor.predictTapDelayMs(
             currentX = moving.center,
@@ -254,9 +256,9 @@ object PlatformVision {
     private fun detectBars(bitmap: Bitmap): List<Bar> {
         val width = bitmap.width
         val height = bitmap.height
-        val firstY = (height * 0.50f).toInt()
-        val lastY = (height * 0.96f).toInt()
-        val threshold = max(90, (width * 0.10f).toInt())
+        val firstY = (height * 0.18f).toInt()
+        val lastY = (height * 0.98f).toInt()
+        val threshold = max(18, (width * 0.025f).toInt())
         val rowCounts = IntArray(lastY - firstY)
 
         for (y in firstY until lastY) {
@@ -273,11 +275,11 @@ object PlatformVision {
             if (rowCounts[i] >= threshold) {
                 if (start < 0) start = i
             } else if (start >= 0) {
-                if (i - start in 5..36) groups += (firstY + start)..(firstY + i - 1)
+                if (i - start in 3..60) groups += (firstY + start)..(firstY + i - 1)
                 start = -1
             }
         }
-        if (start >= 0 && rowCounts.size - start in 5..36) {
+        if (start >= 0 && rowCounts.size - start in 3..60) {
             groups += (firstY + start)..(lastY - 1)
         }
 
@@ -305,7 +307,7 @@ object PlatformVision {
                 bestStart = runStart
                 bestEnd = runEnd
             }
-            if (bestStart >= 0 && bestEnd - bestStart >= max(120, width / 7)) {
+            if (bestStart >= 0 && bestEnd - bestStart >= max(24, width / 35)) {
                 result += Bar(bestStart.toFloat(), bestEnd.toFloat(), y)
             }
         }
