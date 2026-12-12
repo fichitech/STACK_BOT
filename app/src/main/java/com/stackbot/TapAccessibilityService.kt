@@ -76,7 +76,7 @@ class TapAccessibilityService : AccessibilityService() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            y = (72 * resources.displayMetrics.density).toInt()
+            y = (280 * resources.displayMetrics.density).toInt()
         }
 
         try {
