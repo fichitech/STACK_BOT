@@ -34,6 +34,7 @@ object PlatformVision {
     private var generation = 0
     private var awaitingPlatformChange = false
     private var tappedPlatformY = -1
+    private var tappedTargetY = -1
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Synchronized
@@ -44,6 +45,7 @@ object PlatformVision {
         clearTrackingLocked()
         awaitingPlatformChange = false
         tappedPlatformY = -1
+        tappedTargetY = -1
         if (!value) lastTapTime = 0L
     }
 
@@ -56,6 +58,7 @@ object PlatformVision {
         clearTrackingLocked()
         awaitingPlatformChange = false
         tappedPlatformY = -1
+        tappedTargetY = -1
         lastTapTime = 0L
     }
 
@@ -107,9 +110,10 @@ object PlatformVision {
         // After a tap, do not tap repeatedly at the same level. Wait until the
         // game visibly moves the next platform to a new height.
         if (awaitingPlatformChange) {
-            if (abs(moving.y - tappedPlatformY) >= 8) {
+            if (abs(moving.y - tappedPlatformY) >= 8 || abs(target.y - tappedTargetY) >= 8) {
                 awaitingPlatformChange = false
                 tappedPlatformY = -1
+                tappedTargetY = -1
                 cancelPendingLocked()
                 clearTrackingLocked()
             } else {
@@ -202,6 +206,7 @@ object PlatformVision {
                     lastTapTime = SystemClock.elapsedRealtime()
                     awaitingPlatformChange = true
                     tappedPlatformY = moving.y
+                    tappedTargetY = target.y
                     previousCenter = Float.NaN
                     previousTime = 0L
                     filteredVelocity = 0f
