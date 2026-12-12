@@ -277,7 +277,8 @@ object PlatformVision {
         val dt = (now - previousTime).coerceAtLeast(1L)
         val delta = moving.center - previousCenter
         val rawVelocity = delta * 1000f / dt
-        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, movingIndex, rawVelocity, 0f, 0f)
+        // Keep the filtered overlay above; drawing every raw detection here
+        // reintroduced snowflakes and unrelated UI as green boxes.
         previousCenter = moving.center
         previousY = moving.y
 
