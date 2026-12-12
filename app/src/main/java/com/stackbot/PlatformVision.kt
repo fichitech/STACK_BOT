@@ -29,6 +29,8 @@ object PlatformVision {
     private var previousCenter = Float.NaN
     private var previousBars: List<Bar> = emptyList()
     private var previousBarsTime = 0L
+    // Platforms already placed in the stack remain visible as green references.
+    private val landedPlatforms = mutableListOf<Bar>()
     private var previousY = -1
     private var previousTime = 0L
     private var filteredVelocity = 0f
@@ -74,6 +76,7 @@ object PlatformVision {
         previousCenter = Float.NaN
         previousBars = emptyList()
         previousBarsTime = 0L
+        landedPlatforms.clear()
         previousY = -1
         previousTime = 0L
         filteredVelocity = 0f
@@ -135,8 +138,14 @@ object PlatformVision {
         if (frameDt > 0L) {
             bars.forEachIndexed { index, bar ->
                 val match = previousBars
-                    .filter { abs(it.y - bar.y) <= 12 && it.width > 0f }
-                    .minByOrNull { abs(it.y - bar.y) + abs(it.width - bar.width) * 0.15f }
+                    // A real STACK platform stays on one horizontal level.
+                    // Falling snow moves vertically and must not be matched.
+                    .filter {
+                        abs(it.y - bar.y) <= 3 &&
+                            it.width > 0f &&
+                            bar.width / it.width in 0.65f..1.45f
+                    }
+                    .minByOrNull { abs(it.y - bar.y) * 4f + abs(it.width - bar.width) * 0.15f }
                 if (match != null) {
                     val delta = bar.center - match.center
                     val speed = abs(delta) * 1000f / frameDt
@@ -152,10 +161,10 @@ object PlatformVision {
         previousBarsTime = now
 
         if (movingIndex < 0 || bestSpeed < MIN_SPEED_PX_S) {
-            // Hide stationary candidates from the overlay: most are UI decorations,
-            // not platforms. Only draw a bar after real horizontal motion is confirmed.
+            // Keep the already placed stack visible while waiting for horizontal motion.
             TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
-                emptyList(), -1, bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
+                landedPlatforms.map { DebugBar(it.left, it.right, it.y.toFloat()) }, -1,
+                bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
             reportStatus(now, "ПЛАТФОРМЫ: ${bars.size} · ИЩУ ДВИЖУЩУЮСЯ")
             cancelPendingLocked()
             previousCenter = Float.NaN
@@ -172,8 +181,11 @@ object PlatformVision {
             .minByOrNull { it.y }
 
         // Draw only the confirmed moving platform, not unrelated bright UI stripes.
+        val overlayBars = landedPlatforms.map {
+            DebugBar(it.left, it.right, it.y.toFloat())
+        } + DebugBar(moving.left, moving.right, moving.y.toFloat())
         TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
-            listOf(DebugBar(moving.left, moving.right, moving.y.toFloat())), 0,
+            overlayBars, overlayBars.lastIndex,
             bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
 
         if (target == null) {
@@ -311,6 +323,10 @@ object PlatformVision {
                     lastTapTime = SystemClock.elapsedRealtime()
                     awaitingPlatformChange = true
                     awaitingSince = lastTapTime
+                    // The moving platform has just been placed: retain it as
+                    // a green reference for the next platform in the stack.
+                    landedPlatforms.removeAll { abs(it.y - moving.y) <= 5 }
+                    landedPlatforms.add(moving)
                     tappedPlatformY = moving.y
                     tappedTargetY = target.y
                     previousCenter = Float.NaN
