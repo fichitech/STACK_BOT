@@ -56,7 +56,7 @@ object PlatformVision {
         enabled = value
         cancelPendingLocked()
         clearTrackingLocked()
-        landedPlatforms.clear()
+        // Keep placed platform references when the bot is toggled; they are the stack anchor.
         awaitingPlatformChange = false
         awaitingSince = 0L
         tappedPlatformY = -1
@@ -132,9 +132,14 @@ object PlatformVision {
         // Only accept a platform that is visibly detected in this frame and
         // also matches a real detection from the immediately preceding frame.
         // Never let a free-running prediction become a new red-box position.
+        // The newest placed platform is the uppermost green platform (smallest screen Y).
+        // Once the stack has a green reference, only search the playfield ABOVE it.
+        val stackAnchor = landedPlatforms.minByOrNull { it.y }
+
         if (frameDt > 0L) {
             val candidates = mutableListOf<Triple<Int, Float, Float>>()
             bars.forEachIndexed { index, bar ->
+                if (stackAnchor != null && bar.y >= stackAnchor.y - 8) return@forEachIndexed
                 val match = previousBars
                     .filter {
                         abs(it.y - bar.y) <= 3 && it.width > 0f &&
@@ -216,12 +221,14 @@ object PlatformVision {
         trackedMovingTime = now
         movingMissCount = 0
 
-        // A placed platform is the primary reference; only fall back to a
-        // detected horizontal bar when no stored reference exists.
-        val target = landedPlatforms
-            .filter { it.y - moving.y in 10..300 }
-            .minByOrNull { it.y }
-            ?: bars.filter { it.y - moving.y in 10..300 }.minByOrNull { it.y }
+        // Always target the newest (uppermost) installed green platform.
+        // Never switch to an older green platform or a detected bar below it.
+        // Before the first successful placement, use the detected stack below.
+        val target = if (stackAnchor != null) {
+            if (stackAnchor.y - moving.y in 10..300) stackAnchor else null
+        } else {
+            bars.filter { it.y - moving.y in 10..300 }.minByOrNull { it.y }
+        }
 
         // Draw only the confirmed moving platform, not unrelated bright UI stripes.
         val overlayBars = landedPlatforms.map {
