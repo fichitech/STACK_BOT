@@ -99,7 +99,7 @@ class TapAccessibilityService : AccessibilityService() {
     fun tap(x: Float, y: Float): Boolean {
         val path = Path().apply { moveTo(x, y) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 1))
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 45))
             .build()
         return dispatchGesture(gesture, null, null)
     }

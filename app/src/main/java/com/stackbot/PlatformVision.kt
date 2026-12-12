@@ -8,8 +8,9 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * Detects the moving platform and the fixed platform directly below it.
- * Automation is deliberately disabled until the user presses START.
+ * Tracks the moving platform against the nearest fixed platform below it.
+ * A pending tap is recalculated on every captured frame so old predictions
+ * cannot survive changes in speed or direction.
  */
 object PlatformVision {
     private data class Bar(val left: Float, val right: Float, val y: Int) {
@@ -18,8 +19,9 @@ object PlatformVision {
     }
 
     private const val MIN_SPEED_PX_S = 65f
-    private const val TAP_LEAD_MS = 18L
-    private const val TAP_COOLDOWN_MS = 480L
+    private const val TAP_LEAD_MS = 42L
+    private const val TAP_COOLDOWN_MS = 650L
+    private const val MAX_PREDICTION_MS = 1800L
 
     @Volatile private var enabled = false
     private var previousCenter = Float.NaN
@@ -27,10 +29,11 @@ object PlatformVision {
     private var previousTime = 0L
     private var filteredVelocity = 0f
     private var directionSign = 0
-    private var pendingTap = false
     private var pendingRunnable: Runnable? = null
     private var lastTapTime = 0L
     private var generation = 0
+    private var awaitingPlatformChange = false
+    private var tappedPlatformY = -1
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Synchronized
@@ -39,9 +42,9 @@ object PlatformVision {
         enabled = value
         cancelPendingLocked()
         clearTrackingLocked()
-        if (!value) {
-            lastTapTime = 0L
-        }
+        awaitingPlatformChange = false
+        tappedPlatformY = -1
+        if (!value) lastTapTime = 0L
     }
 
     fun isEnabled(): Boolean = enabled
@@ -51,6 +54,8 @@ object PlatformVision {
         enabled = false
         cancelPendingLocked()
         clearTrackingLocked()
+        awaitingPlatformChange = false
+        tappedPlatformY = -1
         lastTapTime = 0L
     }
 
@@ -66,17 +71,15 @@ object PlatformVision {
     private fun cancelPendingLocked() {
         pendingRunnable?.let(mainHandler::removeCallbacks)
         pendingRunnable = null
-        pendingTap = false
     }
 
     @Synchronized
     fun process(bitmap: Bitmap, now: Long) {
         if (!enabled) return
 
-        val screenWidth = bitmap.width
-        val screenHeight = bitmap.height
         val bars = detectBars(bitmap)
         if (bars.isEmpty()) {
+            cancelPendingLocked()
             previousCenter = Float.NaN
             previousY = -1
             previousTime = now
@@ -85,19 +88,36 @@ object PlatformVision {
             return
         }
 
-        // The uppermost detected bar is the moving one. A fixed target below it is mandatory.
+        // The upper bar is moving; the closest detected bar beneath it is the target.
         val moving = bars.first()
         val target = bars
-            .filter { it.y - moving.y in 20..125 }
+            .filter { it.y - moving.y in 18..150 }
             .minByOrNull { it.y }
 
         if (target == null) {
-            previousCenter = Float.NaN
+            cancelPendingLocked()
+            previousCenter = moving.center
             previousY = moving.y
             previousTime = now
             filteredVelocity = 0f
             directionSign = 0
             return
+        }
+
+        // After a tap, do not tap repeatedly at the same level. Wait until the
+        // game visibly moves the next platform to a new height.
+        if (awaitingPlatformChange) {
+            if (abs(moving.y - tappedPlatformY) >= 8) {
+                awaitingPlatformChange = false
+                tappedPlatformY = -1
+                cancelPendingLocked()
+                clearTrackingLocked()
+            } else {
+                previousCenter = moving.center
+                previousY = moving.y
+                previousTime = now
+                return
+            }
         }
 
         if (previousY >= 0 && abs(moving.y - previousY) > 18) {
@@ -117,26 +137,39 @@ object PlatformVision {
         val rawVelocity = delta * 1000f / dt
         previousCenter = moving.center
         previousY = moving.y
-        previousTime = now
 
-        if (!rawVelocity.isFinite() || abs(rawVelocity) < MIN_SPEED_PX_S) return
+        if (!rawVelocity.isFinite() || abs(rawVelocity) < MIN_SPEED_PX_S) {
+            cancelPendingLocked()
+            filteredVelocity = 0f
+            directionSign = 0
+            return
+        }
 
         val sign = if (rawVelocity > 0f) 1 else -1
         if (directionSign != sign) {
+            cancelPendingLocked()
             directionSign = sign
             filteredVelocity = rawVelocity
             return
         }
+
         filteredVelocity = if (filteredVelocity == 0f) rawVelocity
-            else filteredVelocity * 0.55f + rawVelocity * 0.45f
+            else filteredVelocity * 0.60f + rawVelocity * 0.40f
 
-        if (pendingTap || now - lastTapTime < TAP_COOLDOWN_MS) return
+        if (now - lastTapTime < TAP_COOLDOWN_MS) {
+            cancelPendingLocked()
+            return
+        }
 
+        // The centers align at maximum geometric overlap, even when platform widths differ.
         val halfWidth = moving.width / 2f
         val minX = halfWidth
-        val maxX = screenWidth - halfWidth
+        val maxX = bitmap.width - halfWidth
         val targetX = target.center
-        if (maxX <= minX || targetX !in minX..maxX) return
+        if (maxX <= minX || targetX !in minX..maxX) {
+            cancelPendingLocked()
+            return
+        }
 
         val crossingMs = MotionPredictor.predictTapDelayMs(
             currentX = moving.center,
@@ -144,28 +177,37 @@ object PlatformVision {
             minX = minX,
             maxX = maxX,
             targetX = targetX
-        ) ?: return
+        )
 
-        if (crossingMs > 1500L) return
+        if (crossingMs == null || crossingMs > MAX_PREDICTION_MS) {
+            cancelPendingLocked()
+            return
+        }
 
-        pendingTap = true
+        // Replace the previous scheduled tap with a fresh prediction from this frame.
+        // This prevents a stale timer from firing after the platform has changed speed.
+        cancelPendingLocked()
         val token = generation
         val waitMs = max(0L, crossingMs - TAP_LEAD_MS)
-        val tapX = targetX
-        val tapY = moving.y.toFloat().coerceIn(0f, screenHeight - 1f)
+        val tapX = target.center.coerceIn(1f, bitmap.width - 2f)
+        val tapY = target.y.toFloat().coerceIn(1f, bitmap.height - 2f)
 
         val task = Runnable {
             synchronized(this) {
-                if (token != generation || !enabled) {
-                    pendingTap = false
-                    pendingRunnable = null
-                    return@Runnable
-                }
+                if (token != generation || !enabled || awaitingPlatformChange) return@Runnable
 
                 val accepted = TapAccessibilityService.tapAt(tapX, tapY)
-                pendingTap = false
                 pendingRunnable = null
-                if (accepted) lastTapTime = SystemClock.elapsedRealtime()
+                if (accepted) {
+                    lastTapTime = SystemClock.elapsedRealtime()
+                    awaitingPlatformChange = true
+                    tappedPlatformY = moving.y
+                    previousCenter = Float.NaN
+                    previousTime = 0L
+                    filteredVelocity = 0f
+                    directionSign = 0
+                    generation++
+                }
             }
         }
         pendingRunnable = task
@@ -175,9 +217,9 @@ object PlatformVision {
     private fun detectBars(bitmap: Bitmap): List<Bar> {
         val width = bitmap.width
         val height = bitmap.height
-        val firstY = (height * 0.52f).toInt()
+        val firstY = (height * 0.50f).toInt()
         val lastY = (height * 0.96f).toInt()
-        val threshold = max(70, (width * 0.075f).toInt())
+        val threshold = max(90, (width * 0.10f).toInt())
         val rowCounts = IntArray(lastY - firstY)
 
         for (y in firstY until lastY) {
@@ -194,39 +236,39 @@ object PlatformVision {
             if (rowCounts[i] >= threshold) {
                 if (start < 0) start = i
             } else if (start >= 0) {
-                if (i - start in 5..34) groups += (firstY + start)..(firstY + i - 1)
+                if (i - start in 5..36) groups += (firstY + start)..(firstY + i - 1)
                 start = -1
             }
         }
-        if (start >= 0 && rowCounts.size - start in 5..34) {
+        if (start >= 0 && rowCounts.size - start in 5..36) {
             groups += (firstY + start)..(lastY - 1)
         }
 
         val result = mutableListOf<Bar>()
         for (group in groups) {
             val y = (group.first + group.last) / 2
-            var firstX = -1
-            var lastX = -1
+            var runStart = -1
+            var runEnd = -1
             var bestStart = -1
             var bestEnd = -1
             for (x in 0 until width) {
                 if (isPlatformPixel(bitmap.getPixel(x, y))) {
-                    if (firstX < 0) firstX = x
-                    lastX = x
-                } else if (firstX >= 0 && x - lastX > 7) {
-                    if (bestStart < 0 || lastX - firstX > bestEnd - bestStart) {
-                        bestStart = firstX
-                        bestEnd = lastX
+                    if (runStart < 0) runStart = x
+                    runEnd = x
+                } else if (runStart >= 0 && x - runEnd > 9) {
+                    if (bestStart < 0 || runEnd - runStart > bestEnd - bestStart) {
+                        bestStart = runStart
+                        bestEnd = runEnd
                     }
-                    firstX = -1
-                    lastX = -1
+                    runStart = -1
+                    runEnd = -1
                 }
             }
-            if (firstX >= 0 && (bestStart < 0 || lastX - firstX > bestEnd - bestStart)) {
-                bestStart = firstX
-                bestEnd = lastX
+            if (runStart >= 0 && (bestStart < 0 || runEnd - runStart > bestEnd - bestStart)) {
+                bestStart = runStart
+                bestEnd = runEnd
             }
-            if (bestStart >= 0 && bestEnd - bestStart >= max(100, width / 10)) {
+            if (bestStart >= 0 && bestEnd - bestStart >= max(120, width / 7)) {
                 result += Bar(bestStart.toFloat(), bestEnd.toFloat(), y)
             }
         }
@@ -237,6 +279,8 @@ object PlatformVision {
         val r = (color shr 16) and 0xff
         val g = (color shr 8) and 0xff
         val b = color and 0xff
-        return r > 145 && g > 125 && b > 135 && (r + g + b) / 3 > 165
+        return r > 150 && g > 125 && b > 140 &&
+            max(r, max(g, b)) - minOf(r, g, b) < 105 &&
+            (r + g + b) / 3 > 170
     }
 }
