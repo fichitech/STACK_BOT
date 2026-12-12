@@ -13,6 +13,7 @@ import kotlin.math.max
  * missed platform transitions cannot leave the controller permanently locked.
  */
 object PlatformVision {
+    data class DebugBar(val left: Float, val right: Float, val y: Float)
     private data class Bar(val left: Float, val right: Float, val y: Int) {
         val center: Float get() = (left + right) / 2f
         val width: Float get() = right - left
@@ -106,6 +107,7 @@ object PlatformVision {
         }
 
         val bars = detectBars(bitmap)
+        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, 0, filteredVelocity, bitmap.width * 0.5f, bitmap.height * 0.68f)
         if (bars.isEmpty()) {
             cancelPendingLocked()
             previousCenter = Float.NaN
@@ -122,6 +124,7 @@ object PlatformVision {
             .filter { it.y - moving.y in 10..300 }
             .minByOrNull { it.y }
 
+        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, 0, filteredVelocity, bitmap.width * 0.5f, bitmap.height * 0.68f)
         if (target == null) {
             cancelPendingLocked()
             previousCenter = moving.center
@@ -167,6 +170,7 @@ object PlatformVision {
         val dt = (now - previousTime).coerceAtLeast(1L)
         val delta = moving.center - previousCenter
         val rawVelocity = delta * 1000f / dt
+        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, 0, rawVelocity, bitmap.width * 0.5f, bitmap.height * 0.68f)
         previousCenter = moving.center
         previousY = moving.y
 
