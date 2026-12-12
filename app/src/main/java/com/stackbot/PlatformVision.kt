@@ -211,8 +211,10 @@ object PlatformVision {
         cancelPendingLocked()
         val token = generation
         val waitMs = max(0L, crossingMs - TAP_LEAD_MS)
-        val tapX = target.center.coerceIn(1f, bitmap.width - 2f)
-        val tapY = target.y.toFloat().coerceIn(1f, bitmap.height - 2f)
+        // STACK responds to a screen touch, not a touch on the platform sprite.
+        // Use a stable unobstructed playfield point rather than the detected bar.
+        val tapX = bitmap.width * 0.50f
+        val tapY = bitmap.height * 0.68f
 
         val task = Runnable {
             synchronized(this) {
