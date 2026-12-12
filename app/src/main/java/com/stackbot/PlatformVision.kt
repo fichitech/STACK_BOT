@@ -152,8 +152,10 @@ object PlatformVision {
         previousBarsTime = now
 
         if (movingIndex < 0 || bestSpeed < MIN_SPEED_PX_S) {
+            // Hide stationary candidates from the overlay: most are UI decorations,
+            // not platforms. Only draw a bar after real horizontal motion is confirmed.
             TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
-                bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, -1, bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
+                emptyList(), -1, bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
             reportStatus(now, "ПЛАТФОРМЫ: ${bars.size} · ИЩУ ДВИЖУЩУЮСЯ")
             cancelPendingLocked()
             previousCenter = Float.NaN
@@ -169,8 +171,9 @@ object PlatformVision {
             .filter { it.y - moving.y in 10..300 }
             .minByOrNull { it.y }
 
+        // Draw only the confirmed moving platform, not unrelated bright UI stripes.
         TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
-            bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, movingIndex,
+            listOf(DebugBar(moving.left, moving.right, moving.y.toFloat())), 0,
             bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
 
         if (target == null) {
@@ -239,8 +242,9 @@ object PlatformVision {
             return
         }
 
-        filteredVelocity = if (filteredVelocity == 0f) rawVelocity
-            else filteredVelocity * 0.60f + rawVelocity * 0.40f
+        // Use the latest measured velocity. Heavy smoothing made the prediction
+        // lag behind a fast platform after every speed change.
+        filteredVelocity = rawVelocity
 
         if (now - lastTapTime < TAP_COOLDOWN_MS) {
             cancelPendingLocked()
