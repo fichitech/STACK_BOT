@@ -3,20 +3,97 @@ package com.stackbot
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.PixelFormat
+import android.view.Gravity
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
 
 class TapAccessibilityService : AccessibilityService() {
+    private var controlPanel: LinearLayout? = null
+    private var statusText: TextView? = null
+    private var windowManager: WindowManager? = null
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        showControlPanel()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = Unit
+    override fun onInterrupt() {
+        PlatformVision.setEnabled(false)
+        updateStatus()
+    }
 
-    override fun onDestroy() {
-        if (instance === this) instance = null
-        super.onDestroy()
+    private fun showControlPanel() {
+        if (controlPanel != null) return
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+
+        val panel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(10, 8, 10, 8)
+            setBackgroundColor(0xDD20242A.toInt())
+        }
+        statusText = TextView(this).apply {
+            text = "STACK BOT: ОСТАНОВЛЕН"
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(8, 4, 8, 8)
+        }
+        panel.addView(statusText)
+
+        val buttons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        buttons.addView(Button(this).apply {
+            text = "▶ ЗАПУСК"
+            setOnClickListener {
+                PlatformVision.setEnabled(true)
+                updateStatus()
+            }
+        })
+        buttons.addView(Button(this).apply {
+            text = "■ СТОП"
+            setOnClickListener {
+                PlatformVision.setEnabled(false)
+                updateStatus()
+            }
+        })
+        panel.addView(buttons)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = (72 * resources.displayMetrics.density).toInt()
+        }
+
+        try {
+            windowManager?.addView(panel, params)
+            controlPanel = panel
+            updateStatus()
+        } catch (_: Exception) {
+            controlPanel = null
+        }
+    }
+
+    private fun updateStatus() {
+        statusText?.text = if (PlatformVision.isEnabled()) {
+            "STACK BOT: РАБОТАЕТ"
+        } else {
+            "STACK BOT: ОСТАНОВЛЕН"
+        }
     }
 
     fun tap(x: Float, y: Float): Boolean {
@@ -25,6 +102,18 @@ class TapAccessibilityService : AccessibilityService() {
             .addStroke(GestureDescription.StrokeDescription(path, 0, 1))
             .build()
         return dispatchGesture(gesture, null, null)
+    }
+
+    override fun onDestroy() {
+        PlatformVision.setEnabled(false)
+        try {
+            controlPanel?.let { windowManager?.removeView(it) }
+        } catch (_: Exception) {
+        }
+        controlPanel = null
+        statusText = null
+        if (instance === this) instance = null
+        super.onDestroy()
     }
 
     companion object {
