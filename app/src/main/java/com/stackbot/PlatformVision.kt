@@ -51,6 +51,7 @@ object PlatformVision {
         enabled = value
         cancelPendingLocked()
         clearTrackingLocked()
+        landedPlatforms.clear()
         awaitingPlatformChange = false
         awaitingSince = 0L
         tappedPlatformY = -1
@@ -76,7 +77,6 @@ object PlatformVision {
         previousCenter = Float.NaN
         previousBars = emptyList()
         previousBarsTime = 0L
-        landedPlatforms.clear()
         previousY = -1
         previousTime = 0L
         filteredVelocity = 0f
