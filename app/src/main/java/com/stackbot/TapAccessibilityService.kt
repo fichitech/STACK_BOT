@@ -59,6 +59,24 @@ class TapAccessibilityService : AccessibilityService() {
             }
         })
         buttons.addView(Button(this).apply {
+            text = "ПРОВЕРКА"
+            setOnClickListener {
+                val metrics = resources.displayMetrics
+                val x = metrics.widthPixels * 0.5f
+                val y = metrics.heightPixels * 0.68f
+                statusText?.text = "ПРОВЕРКА: ОТПРАВЛЯЮ КАСАНИЕ"
+                val accepted = tap(x, y) { completed ->
+                    statusText?.text = if (completed) {
+                        if (PlatformVision.isEnabled()) "STACK BOT: РАБОТАЕТ · КАСАНИЕ OK"
+                        else "ПРОВЕРКА: КАСАНИЕ ДОСТАВЛЕНО"
+                    } else {
+                        "ОШИБКА: ANDROID ОТМЕНИЛ КАСАНИЕ"
+                    }
+                }
+                if (!accepted) statusText?.text = "ОШИБКА: СЛУЖБА НЕ ПРИНЯЛА КАСАНИЕ"
+            }
+        })
+        buttons.addView(Button(this).apply {
             text = "■ СТОП"
             setOnClickListener {
                 PlatformVision.setEnabled(false)
