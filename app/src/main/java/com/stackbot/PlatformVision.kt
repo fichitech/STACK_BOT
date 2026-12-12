@@ -27,6 +27,8 @@ object PlatformVision {
 
     @Volatile private var enabled = false
     private var previousCenter = Float.NaN
+    private var previousBars: List<Bar> = emptyList()
+    private var previousBarsTime = 0L
     private var previousY = -1
     private var previousTime = 0L
     private var filteredVelocity = 0f
@@ -70,6 +72,8 @@ object PlatformVision {
 
     private fun clearTrackingLocked() {
         previousCenter = Float.NaN
+        previousBars = emptyList()
+        previousBarsTime = 0L
         previousY = -1
         previousTime = 0L
         filteredVelocity = 0f
@@ -107,8 +111,50 @@ object PlatformVision {
         }
 
         val bars = detectBars(bitmap)
-        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, 0, filteredVelocity, bitmap.width * 0.5f, bitmap.height * 0.68f)
         if (bars.isEmpty()) {
+            previousBars = emptyList()
+            previousBarsTime = now
+            cancelPendingLocked()
+            previousCenter = Float.NaN
+            previousY = -1
+            previousTime = now
+            filteredVelocity = 0f
+            directionSign = 0
+            TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, emptyList(), -1, 0f, 0f, 0f)
+            reportStatus(now, "КАДР ЕСТЬ · ПЛАТФОРМЫ НЕ НАЙДЕНЫ")
+            return
+        }
+
+        // Do not assume the topmost bright stripe is the moving platform.
+        // Match detections between consecutive frames and select the bar
+        // with the strongest horizontal displacement.
+        val frameDt = if (previousBarsTime > 0L) (now - previousBarsTime).coerceAtLeast(1L) else 0L
+        var movingIndex = -1
+        var bestSpeed = 0f
+        var bestDelta = 0f
+        if (frameDt > 0L) {
+            bars.forEachIndexed { index, bar ->
+                val match = previousBars
+                    .filter { abs(it.y - bar.y) <= 12 && it.width > 0f }
+                    .minByOrNull { abs(it.y - bar.y) + abs(it.width - bar.width) * 0.15f }
+                if (match != null) {
+                    val delta = bar.center - match.center
+                    val speed = abs(delta) * 1000f / frameDt
+                    if (speed > bestSpeed) {
+                        bestSpeed = speed
+                        bestDelta = delta
+                        movingIndex = index
+                    }
+                }
+            }
+        }
+        previousBars = bars
+        previousBarsTime = now
+
+        if (movingIndex < 0 || bestSpeed < MIN_SPEED_PX_S) {
+            TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
+                bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, -1, bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
+            reportStatus(now, "ПЛАТФОРМЫ: ${bars.size} · ИЩУ ДВИЖУЩУЮСЯ")
             cancelPendingLocked()
             previousCenter = Float.NaN
             previousY = -1
@@ -118,13 +164,15 @@ object PlatformVision {
             return
         }
 
-        // The upper bar moves; the nearest bar below it is the fixed target.
-        val moving = bars.first()
+        val moving = bars[movingIndex]
         val target = bars
             .filter { it.y - moving.y in 10..300 }
             .minByOrNull { it.y }
 
-        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, 0, filteredVelocity, bitmap.width * 0.5f, bitmap.height * 0.68f)
+        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
+            bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, movingIndex,
+            bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
+
         if (target == null) {
             cancelPendingLocked()
             previousCenter = moving.center
@@ -132,6 +180,7 @@ object PlatformVision {
             previousTime = now
             filteredVelocity = 0f
             directionSign = 0
+            reportStatus(now, "ДВИЖУЩАЯСЯ НАЙДЕНА · НЕТ ПЛАТФОРМЫ НИЖЕ")
             return
         }
 
@@ -170,7 +219,7 @@ object PlatformVision {
         val dt = (now - previousTime).coerceAtLeast(1L)
         val delta = moving.center - previousCenter
         val rawVelocity = delta * 1000f / dt
-        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, 0, rawVelocity, bitmap.width * 0.5f, bitmap.height * 0.68f)
+        TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, bars.map { DebugBar(it.left, it.right, it.y.toFloat()) }, movingIndex, rawVelocity, 0f, 0f)
         previousCenter = moving.center
         previousY = moving.y
 
