@@ -37,6 +37,7 @@ object PlatformVision {
     private var awaitingSince = 0L
     private var tappedPlatformY = -1
     private var tappedTargetY = -1
+    private var lastStatusAt = 0L
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Synchronized
@@ -75,6 +76,13 @@ object PlatformVision {
         generation++
     }
 
+    private fun reportStatus(now: Long, message: String) {
+        if (now - lastStatusAt >= 700L) {
+            lastStatusAt = now
+            TapAccessibilityService.showBotStatus(message)
+        }
+    }
+
     private fun cancelPendingLocked() {
         pendingRunnable?.let(mainHandler::removeCallbacks)
         pendingRunnable = null
@@ -83,6 +91,7 @@ object PlatformVision {
     @Synchronized
     fun process(bitmap: Bitmap, now: Long) {
         if (!enabled) return
+        reportStatus(now, "АНАЛИЗ: ЭКРАН ПОЛУЧЕН")
 
         // A tap may be accepted by Android but ignored by the game. Never wait forever.
         if (awaitingPlatformChange &&
@@ -124,6 +133,7 @@ object PlatformVision {
         }
 
         if (awaitingPlatformChange) {
+            reportStatus(now, "ЖДУ УСТАНОВКУ НОВОЙ ПЛАТФОРМЫ")
             if (abs(moving.y - tappedPlatformY) >= 8 ||
                 abs(target.y - tappedTargetY) >= 8
             ) {
@@ -147,6 +157,7 @@ object PlatformVision {
         }
 
         if (!previousCenter.isFinite() || previousTime <= 0L || now <= previousTime) {
+            reportStatus(now, "ПЛАТФОРМЫ НАЙДЕНЫ · ИЩУ ДВИЖЕНИЕ")
             previousCenter = moving.center
             previousY = moving.y
             previousTime = now
@@ -160,6 +171,7 @@ object PlatformVision {
         previousY = moving.y
 
         if (!rawVelocity.isFinite() || abs(rawVelocity) < MIN_SPEED_PX_S) {
+            reportStatus(now, "ЖДУ ДВИЖЕНИЕ ПЛАТФОРМЫ")
             cancelPendingLocked()
             filteredVelocity = 0f
             directionSign = 0
@@ -238,6 +250,7 @@ object PlatformVision {
                 pendingRunnable = null
 
                 if (accepted) {
+                    TapAccessibilityService.showBotStatus("АВТОНАЖАТИЕ ОТПРАВЛЕНО")
                     lastTapTime = SystemClock.elapsedRealtime()
                     awaitingPlatformChange = true
                     awaitingSince = lastTapTime
