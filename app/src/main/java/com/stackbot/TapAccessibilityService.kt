@@ -7,6 +7,8 @@ import android.graphics.PixelFormat
 import android.view.Gravity
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
+import android.os.Handler
+import android.os.Looper
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -15,6 +17,7 @@ class TapAccessibilityService : AccessibilityService() {
     private var controlPanel: LinearLayout? = null
     private var statusText: TextView? = null
     private var windowManager: WindowManager? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onServiceConnected() {
         super.onServiceConnected()
@@ -55,7 +58,7 @@ class TapAccessibilityService : AccessibilityService() {
             text = "▶ ЗАПУСК"
             setOnClickListener {
                 PlatformVision.setEnabled(true)
-                updateStatus()
+                statusText?.text = "ЗАПУЩЕН · ЖДУ КАДРЫ ЭКРАНА"
             }
         })
         buttons.addView(Button(this).apply {
@@ -156,5 +159,10 @@ class TapAccessibilityService : AccessibilityService() {
         ): Boolean = instance?.tap(x, y, onResult) ?: false
 
         fun isConnected(): Boolean = instance != null
+
+        fun showBotStatus(message: String) {
+            val service = instance ?: return
+            service.mainHandler.post { service.statusText?.text = message }
+        }
     }
 }
