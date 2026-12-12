@@ -22,7 +22,7 @@ class MainActivity : Activity() {
             setPadding(32, 32, 32, 32)
         }
         layout.addView(TextView(this).apply {
-            text = "STACK BOT\n\nЭкспериментальный помощник для игры STACK.\n\n1. Включите STACK BOT в специальных возможностях.\n2. Разрешите захват экрана.\n3. Вернитесь в игру.\n\nБот анализирует движущуюся платформу и рассчитывает момент нажатия. Не блокируйте экран во время работы."
+            text = "STACK BOT\n\nЭкспериментальный помощник для игры STACK.\n\n1. Включите STACK BOT в специальных возможностях.\n2. Разрешите захват экрана.\n3. Вернитесь в игру.\n\nБот анализирует движущуюся платформу и рассчитывает момент нажатия. Не блокируйте экран во время работы. Остановить работу можно кнопкой в уведомлении STACK BOT."
             textSize = 18f
         })
         layout.addView(Button(this).apply {
@@ -36,6 +36,12 @@ class MainActivity : Activity() {
             setOnClickListener {
                 val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
                 startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
+            }
+        })
+        layout.addView(Button(this).apply {
+            text = "Остановить STACK BOT"
+            setOnClickListener {
+                stopService(Intent(this@MainActivity, CaptureService::class.java))
             }
         })
         setContentView(layout)
