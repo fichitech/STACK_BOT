@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -31,6 +32,11 @@ class CaptureService : Service() {
     private var projectionCallback: MediaProjection.Callback? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         startCaptureForeground()
         if (projection != null) return START_STICKY
 
@@ -63,6 +69,13 @@ class CaptureService : Service() {
             )
         }
 
+        val stopIntent = Intent(this, CaptureService::class.java).setAction(ACTION_STOP)
+        val stopPendingIntent = PendingIntent.getService(
+            this,
+            1,
+            stopIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
         val notification = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, channelId)
         } else {
@@ -71,6 +84,12 @@ class CaptureService : Service() {
         }.setContentTitle("STACK BOT")
             .setContentText("Анализ экрана и автоматическая расстановка активны")
             .setSmallIcon(android.R.drawable.ic_media_play)
+            .setOngoing(true)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                "Остановить",
+                stopPendingIntent
+            )
             .build()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -166,5 +185,9 @@ class CaptureService : Service() {
         worker = null
         workerHandler = null
         super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_STOP = "com.stackbot.action.STOP_CAPTURE"
     }
 }
