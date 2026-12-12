@@ -158,8 +158,13 @@ object PlatformVision {
                 candidates
                     .filter { (i, _, _) ->
                         val candidate = bars[i]
+                        // Scale the search gate to the elapsed frame time and
+                        // last measured speed. A fixed 70px gate loses fast-moving
+                        // platforms and leaves the overlay stuck at an old location.
+                        val travelAllowance = (abs(trackedVelocity) * frameDt / 1000f + 48f)
+                            .coerceIn(70f, bitmap.width * 0.48f)
                         abs(candidate.y - oldTrack.y) <= 4 &&
-                            abs(candidate.center - expected) <= 70f &&
+                            abs(candidate.center - expected) <= travelAllowance &&
                             oldTrack.width > 0f &&
                             candidate.width / oldTrack.width in 0.65f..1.45f
                     }
@@ -187,22 +192,15 @@ object PlatformVision {
             previousTime = now
             filteredVelocity = 0f
             directionSign = 0
-            // Keep the last confirmed red position briefly, but do not move it
-            // without a matching visual detection.
-            if (oldTrack != null && movingMissCount < 2) {
-                movingMissCount++
-                val overlay = landedPlatforms.map { DebugBar(it.left, it.right, it.y.toFloat()) } +
-                    DebugBar(oldTrack.left, oldTrack.right, oldTrack.y.toFloat())
-                TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, overlay, overlay.lastIndex,
-                    trackedVelocity, 0f, 0f)
-            } else {
-                trackedMoving = null
-                trackedMovingTime = 0L
-                trackedVelocity = 0f
-                movingMissCount = 0
-                TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
-                    landedPlatforms.map { DebugBar(it.left, it.right, it.y.toFloat()) }, -1, 0f, 0f, 0f)
-            }
+            // Never draw a stale red box: if the platform is not detected
+            // in the current frame, show only the persistent green references.
+            // Reacquire from fresh frame-to-frame motion on the next frames.
+            trackedMoving = null
+            trackedMovingTime = 0L
+            trackedVelocity = 0f
+            movingMissCount = 0
+            TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
+                landedPlatforms.map { DebugBar(it.left, it.right, it.y.toFloat()) }, -1, 0f, 0f, 0f)
             reportStatus(now, "ПЛАТФОРМЫ: ${bars.size} · ИЩУ ДВИЖУЩУЮСЯ")
             return
         }
