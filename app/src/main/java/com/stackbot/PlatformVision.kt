@@ -9,8 +9,8 @@ import kotlin.math.max
 
 /**
  * Tracks the moving platform against the nearest fixed platform below it.
- * A pending tap is recalculated on every captured frame so old predictions
- * cannot survive changes in speed or direction.
+ * Predictions are refreshed from every captured frame; failed gestures and
+ * missed platform transitions cannot leave the controller permanently locked.
  */
 object PlatformVision {
     private data class Bar(val left: Float, val right: Float, val y: Int) {
@@ -22,6 +22,7 @@ object PlatformVision {
     private const val TAP_LEAD_MS = 42L
     private const val TAP_COOLDOWN_MS = 650L
     private const val MAX_PREDICTION_MS = 1800L
+    private const val PLATFORM_CHANGE_TIMEOUT_MS = 2200L
 
     @Volatile private var enabled = false
     private var previousCenter = Float.NaN
@@ -33,6 +34,7 @@ object PlatformVision {
     private var lastTapTime = 0L
     private var generation = 0
     private var awaitingPlatformChange = false
+    private var awaitingSince = 0L
     private var tappedPlatformY = -1
     private var tappedTargetY = -1
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -44,6 +46,7 @@ object PlatformVision {
         cancelPendingLocked()
         clearTrackingLocked()
         awaitingPlatformChange = false
+        awaitingSince = 0L
         tappedPlatformY = -1
         tappedTargetY = -1
         if (!value) lastTapTime = 0L
@@ -57,6 +60,7 @@ object PlatformVision {
         cancelPendingLocked()
         clearTrackingLocked()
         awaitingPlatformChange = false
+        awaitingSince = 0L
         tappedPlatformY = -1
         tappedTargetY = -1
         lastTapTime = 0L
@@ -80,6 +84,18 @@ object PlatformVision {
     fun process(bitmap: Bitmap, now: Long) {
         if (!enabled) return
 
+        // A tap may be accepted by Android but ignored by the game. Never wait forever.
+        if (awaitingPlatformChange &&
+            now - awaitingSince >= PLATFORM_CHANGE_TIMEOUT_MS
+        ) {
+            awaitingPlatformChange = false
+            awaitingSince = 0L
+            tappedPlatformY = -1
+            tappedTargetY = -1
+            cancelPendingLocked()
+            clearTrackingLocked()
+        }
+
         val bars = detectBars(bitmap)
         if (bars.isEmpty()) {
             cancelPendingLocked()
@@ -91,7 +107,7 @@ object PlatformVision {
             return
         }
 
-        // The upper bar is moving; the closest detected bar beneath it is the target.
+        // The upper bar moves; the nearest bar below it is the fixed target.
         val moving = bars.first()
         val target = bars
             .filter { it.y - moving.y in 18..150 }
@@ -107,11 +123,12 @@ object PlatformVision {
             return
         }
 
-        // After a tap, do not tap repeatedly at the same level. Wait until the
-        // game visibly moves the next platform to a new height.
         if (awaitingPlatformChange) {
-            if (abs(moving.y - tappedPlatformY) >= 8 || abs(target.y - tappedTargetY) >= 8) {
+            if (abs(moving.y - tappedPlatformY) >= 8 ||
+                abs(target.y - tappedTargetY) >= 8
+            ) {
                 awaitingPlatformChange = false
+                awaitingSince = 0L
                 tappedPlatformY = -1
                 tappedTargetY = -1
                 cancelPendingLocked()
@@ -165,7 +182,7 @@ object PlatformVision {
             return
         }
 
-        // The centers align at maximum geometric overlap, even when platform widths differ.
+        // Aim for maximum overlap, including when platform widths differ.
         val halfWidth = moving.width / 2f
         val minX = halfWidth
         val maxX = bitmap.width - halfWidth
@@ -188,8 +205,7 @@ object PlatformVision {
             return
         }
 
-        // Replace the previous scheduled tap with a fresh prediction from this frame.
-        // This prevents a stale timer from firing after the platform has changed speed.
+        // Replace stale predictions as the measured speed/direction changes.
         cancelPendingLocked()
         val token = generation
         val waitMs = max(0L, crossingMs - TAP_LEAD_MS)
@@ -200,11 +216,27 @@ object PlatformVision {
             synchronized(this) {
                 if (token != generation || !enabled || awaitingPlatformChange) return@Runnable
 
-                val accepted = TapAccessibilityService.tapAt(tapX, tapY)
+                val accepted = TapAccessibilityService.tapAt(tapX, tapY) { completed ->
+                    synchronized(this) {
+                        if (!enabled || generation != token + 1 || !awaitingPlatformChange) {
+                            return@synchronized
+                        }
+                        if (!completed) {
+                            // Android cancelled the gesture: unlock and reacquire motion.
+                            awaitingPlatformChange = false
+                            awaitingSince = 0L
+                            tappedPlatformY = -1
+                            tappedTargetY = -1
+                            clearTrackingLocked()
+                        }
+                    }
+                }
                 pendingRunnable = null
+
                 if (accepted) {
                     lastTapTime = SystemClock.elapsedRealtime()
                     awaitingPlatformChange = true
+                    awaitingSince = lastTapTime
                     tappedPlatformY = moving.y
                     tappedTargetY = target.y
                     previousCenter = Float.NaN
