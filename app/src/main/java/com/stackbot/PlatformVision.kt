@@ -6,7 +6,6 @@ import android.os.Looper
 import android.os.SystemClock
 import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * Finds the upper moving platform and the fixed platform below it.
@@ -37,6 +36,8 @@ object PlatformVision {
 
     @Synchronized
     fun process(bitmap: Bitmap, now: Long) {
+        val screenWidth = bitmap.width
+        val screenHeight = bitmap.height
         val bars = detectBars(bitmap)
         if (bars.isEmpty()) {
             previousCenter = Float.NaN
@@ -50,7 +51,7 @@ object PlatformVision {
         val target = bars
             .filter { it.y > moving.y + 30 && it.y - moving.y <= 95 }
             .minByOrNull { it.y }
-        val targetX = target?.center ?: bitmap.width / 2f
+        val targetX = target?.center ?: screenWidth / 2f
 
         if (previousY < 0 || abs(moving.y - previousY) > 25 ||
             !previousCenter.isFinite() || now <= previousTime
@@ -71,7 +72,7 @@ object PlatformVision {
 
         val halfWidth = moving.width / 2f
         val minX = halfWidth
-        val maxX = bitmap.width - halfWidth
+        val maxX = screenWidth - halfWidth
         if (maxX <= minX || targetX !in minX..maxX) return
 
         // The predictor returns the crossing time. Submit the gesture slightly before it
@@ -97,8 +98,8 @@ object PlatformVision {
                     return@postDelayed
                 }
                 val accepted = TapAccessibilityService.tapAt(
-                    bitmap.width / 2f,
-                    bitmap.height * 0.62f
+                    screenWidth / 2f,
+                    screenHeight * 0.62f
                 )
                 pendingTap = false
                 if (accepted) lastTapTime = SystemClock.elapsedRealtime()
