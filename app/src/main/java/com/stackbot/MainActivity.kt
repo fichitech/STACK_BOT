@@ -13,6 +13,7 @@ import android.view.Gravity
 
 class MainActivity : Activity() {
     private val requestCapture = 41
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val layout = LinearLayout(this).apply {
@@ -21,31 +22,34 @@ class MainActivity : Activity() {
             setPadding(32, 32, 32, 32)
         }
         layout.addView(TextView(this).apply {
-            text = "STACK BOT\n\nПрототип для Android 16\n\n1. Разрешите специальные возможности.\n2. Разрешите захват экрана.\n3. Вернитесь в игру.\n\nАвтоматическое распознавание пока находится в разработке."
+            text = "STACK BOT\n\nЭкспериментальный помощник для игры STACK.\n\n1. Включите STACK BOT в специальных возможностях.\n2. Разрешите захват экрана.\n3. Вернитесь в игру.\n\nБот анализирует движущуюся платформу и рассчитывает момент нажатия. Не блокируйте экран во время работы."
             textSize = 18f
         })
         layout.addView(Button(this).apply {
             text = "Открыть специальные возможности"
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
         })
         layout.addView(Button(this).apply {
-            text = "Разрешить захват экрана"
+            text = "Разрешить захват экрана и запустить"
             setOnClickListener {
-                val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-                startActivityForResult(mgr.createScreenCaptureIntent(), requestCapture)
+                val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+                startActivityForResult(manager.createScreenCaptureIntent(), requestCapture)
             }
         })
         setContentView(layout)
     }
+
     @Deprecated("Deprecated in Android")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == requestCapture && resultCode == RESULT_OK && data != null) {
-            val i = Intent(this, CaptureService::class.java).apply {
+            val serviceIntent = Intent(this, CaptureService::class.java).apply {
                 putExtra("resultCode", resultCode)
                 putExtra("data", data)
             }
-            startForegroundService(i)
+            startForegroundService(serviceIntent)
         }
     }
 }
