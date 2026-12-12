@@ -29,6 +29,11 @@ object PlatformVision {
     private var previousCenter = Float.NaN
     private var previousBars: List<Bar> = emptyList()
     private var previousBarsTime = 0L
+    private var trackedMoving: Bar? = null
+    private var trackedMovingTime = 0L
+    private var trackedVelocity = 0f
+    private var movingMissCount = 0
+    private val MAX_MOVING_MISSES = 7
     // Platforms already placed in the stack remain visible as green references.
     private val landedPlatforms = mutableListOf<Bar>()
     private var previousY = -1
@@ -77,6 +82,10 @@ object PlatformVision {
         previousCenter = Float.NaN
         previousBars = emptyList()
         previousBarsTime = 0L
+        trackedMoving = null
+        trackedMovingTime = 0L
+        trackedVelocity = 0f
+        movingMissCount = 0
         previousY = -1
         previousTime = 0L
         filteredVelocity = 0f
@@ -114,38 +123,37 @@ object PlatformVision {
         }
 
         val bars = detectBars(bitmap)
-        if (bars.isEmpty()) {
-            previousBars = emptyList()
-            previousBarsTime = now
-            cancelPendingLocked()
-            previousCenter = Float.NaN
-            previousY = -1
-            previousTime = now
-            filteredVelocity = 0f
-            directionSign = 0
-            TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, emptyList(), -1, 0f, 0f, 0f)
-            reportStatus(now, "КАДР ЕСТЬ · ПЛАТФОРМЫ НЕ НАЙДЕНЫ")
-            return
-        }
-
-        // Do not assume the topmost bright stripe is the moving platform.
-        // Match detections between consecutive frames and select the bar
-        // with the strongest horizontal displacement.
         val frameDt = if (previousBarsTime > 0L) (now - previousBarsTime).coerceAtLeast(1L) else 0L
         var movingIndex = -1
         var bestSpeed = 0f
         var bestDelta = 0f
-        if (frameDt > 0L) {
+        val oldTrack = trackedMoving
+
+        if (oldTrack != null && trackedMovingTime > 0L) {
+            val trackDt = (now - trackedMovingTime).coerceAtLeast(1L)
+            val predictedCenter = oldTrack.center + trackedVelocity * trackDt / 1000f
+            val searchRadius = (abs(trackedVelocity) * trackDt / 1000f * 0.75f + 38f).coerceIn(55f, 180f)
+            movingIndex = bars.indices.filter { i ->
+                val b = bars[i]
+                abs(b.y - oldTrack.y) <= 6 && oldTrack.width > 0f &&
+                    b.width / oldTrack.width in 0.55f..1.8f &&
+                    abs(b.center - predictedCenter) <= searchRadius
+            }.minByOrNull { i ->
+                val b = bars[i]
+                abs(b.center - predictedCenter) + abs(b.y - oldTrack.y) * 8f +
+                    abs(b.width - oldTrack.width) * 0.2f
+            } ?: -1
+            if (movingIndex >= 0) {
+                bestDelta = bars[movingIndex].center - oldTrack.center
+                bestSpeed = abs(bestDelta) * 1000f / trackDt
+            }
+        } else if (frameDt > 0L) {
+            // Initial acquisition only. After this, identity is maintained by prediction.
             bars.forEachIndexed { index, bar ->
-                val match = previousBars
-                    // A real STACK platform stays on one horizontal level.
-                    // Falling snow moves vertically and must not be matched.
-                    .filter {
-                        abs(it.y - bar.y) <= 3 &&
-                            it.width > 0f &&
-                            bar.width / it.width in 0.65f..1.45f
-                    }
-                    .minByOrNull { abs(it.y - bar.y) * 4f + abs(it.width - bar.width) * 0.15f }
+                val match = previousBars.firstOrNull {
+                    abs(it.y - bar.y) <= 3 && it.width > 0f &&
+                        bar.width / it.width in 0.65f..1.45f
+                }
                 if (match != null) {
                     val delta = bar.center - match.center
                     val speed = abs(delta) * 1000f / frameDt
@@ -157,28 +165,63 @@ object PlatformVision {
                 }
             }
         }
+
         previousBars = bars
         previousBarsTime = now
 
-        if (movingIndex < 0 || bestSpeed < MIN_SPEED_PX_S) {
-            // Keep the already placed stack visible while waiting for horizontal motion.
-            TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
-                landedPlatforms.map { DebugBar(it.left, it.right, it.y.toFloat()) }, -1,
-                bestDelta * 1000f / frameDt.coerceAtLeast(1L), 0f, 0f)
-            reportStatus(now, "ПЛАТФОРМЫ: ${bars.size} · ИЩУ ДВИЖУЩУЮСЯ")
+        if (movingIndex < 0 || (oldTrack == null && bestSpeed < MIN_SPEED_PX_S)) {
             cancelPendingLocked()
             previousCenter = Float.NaN
             previousY = -1
             previousTime = now
             filteredVelocity = 0f
             directionSign = 0
+            if (oldTrack != null && movingMissCount < MAX_MOVING_MISSES) {
+                val dt = (now - trackedMovingTime).coerceAtLeast(1L)
+                val shift = trackedVelocity * dt / 1000f
+                val predicted = Bar(oldTrack.left + shift, oldTrack.right + shift, oldTrack.y)
+                trackedMoving = predicted
+                trackedMovingTime = now
+                movingMissCount++
+                val overlay = landedPlatforms.map { DebugBar(it.left, it.right, it.y.toFloat()) } +
+                    DebugBar(predicted.left, predicted.right, predicted.y.toFloat())
+                TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height, overlay, overlay.lastIndex,
+                    trackedVelocity, 0f, 0f)
+                reportStatus(now, "СОПРОВОЖДАЮ ПЛАТФОРМУ · ПОИСК КАДРА")
+            } else {
+                if (oldTrack != null) {
+                    trackedMoving = null
+                    trackedMovingTime = 0L
+                    trackedVelocity = 0f
+                    movingMissCount = 0
+                }
+                TapAccessibilityService.showVisionDebug(bitmap.width, bitmap.height,
+                    landedPlatforms.map { DebugBar(it.left, it.right, it.y.toFloat()) }, -1, 0f, 0f, 0f)
+                reportStatus(now, "ПЛАТФОРМЫ: ${bars.size} · ИЩУ ДВИЖУЩУЮСЯ")
+            }
             return
         }
 
         val moving = bars[movingIndex]
-        val target = bars
+        if (oldTrack != null) {
+            val trackDt = (now - trackedMovingTime).coerceAtLeast(1L)
+            val measured = (moving.center - oldTrack.center) * 1000f / trackDt
+            if (measured.isFinite() && abs(measured) >= MIN_SPEED_PX_S) {
+                trackedVelocity = if (trackedVelocity == 0f || measured * trackedVelocity < 0f)
+                    measured else trackedVelocity * 0.25f + measured * 0.75f
+            }
+        } else {
+            trackedVelocity = bestDelta * 1000f / frameDt.coerceAtLeast(1L)
+        }
+        trackedMoving = moving
+        trackedMovingTime = now
+        movingMissCount = 0
+
+        // Prefer the last confirmed placed platform as the alignment reference.
+        val target = landedPlatforms
             .filter { it.y - moving.y in 10..300 }
             .minByOrNull { it.y }
+            ?: bars.filter { it.y - moving.y in 10..300 }.minByOrNull { it.y }
 
         // Draw only the confirmed moving platform, not unrelated bright UI stripes.
         val overlayBars = landedPlatforms.map {
